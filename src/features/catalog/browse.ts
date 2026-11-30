@@ -14,6 +14,7 @@ import { categoryLabel, categoryQuery, changePercent, WINDOW_MS } from "./format
 const PAGE_SIZE = 24;
 const WINDOW_CAP = 96;
 const FETCH_SIZE = 24;
+const LIVE_SCAN_CAP = 192;
 const VIEW_TZ = "America/Chicago";
 const KNOWN_TABS: readonly { id: string; label: string; live: boolean }[] = [
   { id: "All", label: "All", live: false },
@@ -229,9 +230,11 @@ export async function listBrowse(deps: BrowseDeps, query: BrowseQuery = {}): Pro
   const limit = Math.min(Math.max(query.limit ?? PAGE_SIZE, 1), WINDOW_CAP);
   const offset = Math.max(query.offset ?? 0, 0);
   const category = query.category;
-  const needed = category === "Live" ? Math.min(Math.max(offset + limit, FETCH_SIZE * 2), WINDOW_CAP) : Math.min(offset + limit, WINDOW_CAP);
-  const geminiCategory = category === undefined || category === "" || category === "All" || category === "Live" ? undefined : categoryQuery(category);
-  const scanCap = category === "Live" ? 192 : Math.min(Math.max(needed, FETCH_SIZE), WINDOW_CAP);
+  const live = category === "Live";
+  const needed = live ? Math.min(Math.max(offset + limit, FETCH_SIZE * 2), WINDOW_CAP) : Math.min(offset + limit, WINDOW_CAP);
+  const geminiCategory = category === undefined || category === "" || category === "All" || live ? undefined : categoryQuery(category);
+  const scanCap = live ? LIVE_SCAN_CAP : Math.min(Math.max(needed, FETCH_SIZE), WINDOW_CAP);
+  const fetchSize = live ? scanCap : FETCH_SIZE;
   const collected: MarketEvent[] = [];
   let pageOffset = 0;
   let total = 0;
@@ -239,17 +242,22 @@ export async function listBrowse(deps: BrowseDeps, query: BrowseQuery = {}): Pro
   while (collected.length < needed && !exhausted) {
     const searched = await deps.markets.searchEvents({
       status: "active",
-      limit: FETCH_SIZE,
+      limit: fetchSize,
       offset: pageOffset,
       ...(query.search === undefined || query.search.trim() === "" ? {} : { search: marketSearchTerm(query.search) }),
       ...(geminiCategory === undefined ? {} : { category: geminiCategory }),
     });
     if (!searched.ok) return { ok: false, reason: searched.error.kind === "busy" ? "busy" : "unavailable" };
     total = searched.value.total;
-    const batch = searched.value.events.filter((event) => matchesCategory(event, category));
-    collected.push(...batch);
-    pageOffset += searched.value.events.length;
-    if (searched.value.events.length < FETCH_SIZE || searched.value.events.length === 0) exhausted = true;
+    const events = searched.value.events;
+    let consumed = 0;
+    while (consumed < events.length && collected.length < needed && pageOffset < scanCap) {
+      const page = events.slice(consumed, consumed + FETCH_SIZE);
+      collected.push(...page.filter((event) => matchesCategory(event, category)));
+      consumed += page.length;
+      pageOffset += page.length;
+    }
+    exhausted = consumed === events.length && events.length < fetchSize;
     if (pageOffset >= scanCap) break;
   }
   const window = uniqueByKey(collected, (event) => event.ticker).slice(0, WINDOW_CAP);
