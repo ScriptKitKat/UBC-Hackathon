@@ -277,6 +277,44 @@ describe("listBrowse", () => {
 });
 
 describe("listBrowse latency shape", () => {
+  it.each([
+    { liveEvery: 6, expectedFirst: "LIVE0" },
+    { liveEvery: 1, expectedFirst: "LIVE47" },
+  ])("fetches the bounded Live scan once and sorts the same page window ($liveEvery)", async ({ liveEvery, expectedFirst }) => {
+    const events = Array.from({ length: 216 }, (_, index) =>
+      event({
+        ticker: `LIVE${String(index)}`,
+        title: `Market ${String(index)}`,
+        category: "Sports",
+        isLive: index % liveEvery === 0,
+        volume24h: liveEvery === 1 ? index : index >= 192 ? 1000 : 216 - index,
+        contracts: [contract("Yes", `GEMI-LIVE${String(index)}-YES`, 50)],
+      }),
+    );
+    const queries: SearchEventsQuery[] = [];
+    const result = await listBrowse(
+      {
+        markets: {
+          searchEvents: (query: SearchEventsQuery = {}) => {
+            queries.push(query);
+            const offset = query.offset ?? 0;
+            return Promise.resolve({ ok: true, value: { events: events.slice(offset, offset + (query.limit ?? 24)), total: events.length } });
+          },
+          candles: () => Promise.resolve({ ok: true, value: [] }),
+          pubticker: () => Promise.resolve({ ok: false, error: { kind: "http", status: 404 } }),
+        },
+        history: createMemoryHistory(),
+        now: () => new Date("2026-11-19T16:00:00.000Z"),
+      },
+      { category: "Live", search: " Bitcoin ", sort: "trending", limit: 24 },
+    );
+    expect(queries).toEqual([{ status: "active", offset: 0, limit: 192, search: "BTC" }]);
+    expect(result.ok && result.page.markets).toHaveLength(24);
+    expect(result.ok && result.page.markets[0]?.eventTicker).toBe(expectedFirst);
+    expect(result.ok && result.page.markets.every((market) => market.isLive)).toBe(true);
+    expect(result.ok && result.page.hasMore).toBe(true);
+  });
+
   it("fetches only one Gemini page for the first trending screen", async () => {
     let calls = 0;
     const events = Array.from({ length: 24 }, (_, index) =>
