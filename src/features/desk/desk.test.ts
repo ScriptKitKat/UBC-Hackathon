@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "@/features/history";
 import { createPolicy } from "@/features/guardrails";
-import { openSpendJournal } from "@/features/journal";
+import { createMemoryJournal, openSpendJournal } from "@/features/journal";
 import type { UsdcLedger } from "@/features/ledger";
 import { createUnconfiguredLedger } from "@/features/ledger";
 import { createGeminiMarketsClient, fail, ok } from "@/features/markets";
@@ -765,6 +765,26 @@ describe("desk persistence, positions and research context", () => {
       totals,
       budget: { dailyCapCents: 2000, spentCents: 200, remainingCents: 1800, researchSpentCents: 0, perTradeMaxCents: 1000, autoApproveMaxCents: 200 },
     });
+  });
+
+  it("marks only the requested contract's positions and excludes closed positions", async () => {
+    const journal = createMemoryJournal(() => "2026-11-17T12:00:00.000Z");
+    const unrelated = "GEMI-OTHER-YES";
+    for (const held of [symbol, unrelated]) {
+      await journal.begin({
+        operationId: held, kind: "trade", notionalCents: 200, symbol: held, outcome: "yes", senderId: "priscilla", source: "desk",
+        ticket: { ticketId: held, symbol: held, outcome: "yes", quantity: "4.00", price: "0.50", mode: "paper" },
+      });
+      await journal.settle(held);
+    }
+    let state = "open";
+    const { desk, markets } = setup({ markets: fakeMarkets(() => event(state)), extra: { journal } });
+    expect(await desk.getOpenPositionsFor(otherSymbol)).toEqual([]);
+    expect(markets.getEvent).not.toHaveBeenCalled();
+    expect(await desk.getOpenPositionsFor(symbol)).toMatchObject([{ symbol, currentCents: 60, status: "open", pnlCents: 40 }]);
+    expect(markets.getEvent.mock.calls).toEqual([["FED261211"]]);
+    state = "closed";
+    expect(await desk.getOpenPositionsFor(symbol)).toEqual([]);
   });
 
   it("only counts filled entries as positions", async () => {

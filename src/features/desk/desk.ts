@@ -50,6 +50,7 @@ import type {
   PortfolioView,
   PositionsView,
   PositionStatus,
+  PositionView,
   PricePoint,
   ResearchPostContext,
   TradeIntent,
@@ -123,6 +124,7 @@ export interface Desk {
   readonly listBriefLibrary: () => Promise<BriefLibraryView>;
   readonly getFeedPositions: () => Promise<FeedPositions>;
   readonly getPositions: () => Promise<PositionsView>;
+  readonly getOpenPositionsFor: (symbol: string) => Promise<readonly PositionView[]>;
   readonly getPortfolio: (range?: PortfolioRange) => Promise<PortfolioView>;
   readonly buyDeepDive: (symbol: string) => Promise<DeepDiveResult>;
   readonly reconcile: () => Promise<Reconciliation>;
@@ -853,8 +855,9 @@ export function createDesk(deps: DeskDeps): Desk {
     };
   }
 
-  async function readPositions(status?: PositionStatus) {
-    const fills = fillsFromJournal(journal.entries());
+  async function readPositions(status?: PositionStatus, symbol?: string) {
+    const entries = journal.entries();
+    const fills = fillsFromJournal(symbol === undefined ? entries : entries.filter((entry) => entry.symbol === symbol));
     const byEvent = new Map<string, Set<string>>();
     for (const { symbol } of fills) {
       const parsed = parseInstrumentSymbol(symbol);
@@ -988,6 +991,10 @@ export function createDesk(deps: DeskDeps): Desk {
 
     async getPositions() {
       return { ...await readPositions(), researchSpend: summarizeResearchSpend(journal.entries(), now().toISOString()) };
+    },
+
+    async getOpenPositionsFor(symbol) {
+      return (await readPositions("open", symbol)).positions;
     },
 
     async getPortfolio(range) {

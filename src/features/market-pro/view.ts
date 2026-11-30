@@ -4,7 +4,7 @@ import { friendlyEventTitle, nextUtcMidnight } from "@/shared";
 import type {
   DecisionLogEntry,
   DeskSnapshot,
-  PositionsView,
+  PositionView,
   ProBudget,
   ProChart,
   ProLive,
@@ -27,7 +27,7 @@ export type MarketProMarkets = Pick<GeminiMarketsClient, "getEvent" | "candles" 
 
 export interface MarketProDesk {
   readonly getSnapshot: () => Promise<DeskSnapshot>;
-  readonly getPositions: () => Promise<PositionsView>;
+  readonly getOpenPositionsFor: (symbol: string) => Promise<readonly PositionView[]>;
   readonly matchedPostsFor: (symbol: string) => Promise<readonly ResearchPostContext[]>;
 }
 
@@ -184,7 +184,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
         wantFiveMinute ? loadChartCandles(symbol, "5m") : Promise.resolve(null),
         guessedAsset === undefined ? Promise.resolve(null) : markets.pubticker(spotPair(guessedAsset)),
         deps.desk.getSnapshot(),
-        deps.desk.getPositions(),
+        deps.desk.getOpenPositionsFor(symbol),
         deps.isWatched(symbol),
       ]);
       if (loaded.kind !== "ok") return loaded;
@@ -221,7 +221,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
           ladder: [...strikeLadder(event, symbol)],
           spot: buildSpot({ event, symbol, last: spotLast }),
           budget: budgetFrom(snapshot, now),
-          position: positionFor(positions.positions, symbol),
+          position: positionFor(positions, symbol),
           watched,
           freshness: "live",
         },
@@ -235,7 +235,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
         markets.recentTrades(symbol, TRADE_LIMIT),
         markets.candles(symbol, INDICATOR_CANDLE),
         deps.desk.getSnapshot(),
-        deps.desk.getPositions(),
+        deps.desk.getOpenPositionsFor(symbol),
         deps.isWatched(symbol),
         deps.desk.matchedPostsFor(symbol),
       ]);
@@ -259,7 +259,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
           })],
           flow: flowFromTrades(trades),
           feed: [...buildFeed({ log, symbol, posts: [...matchedPosts, ...(deps.chatterFor?.(symbol) ?? [])], candles: hourlyValue, nowMs: now })],
-          position: positionFor(positions.positions, symbol),
+          position: positionFor(positions, symbol),
           budget: budgetFrom(snapshot, now),
           watched,
         },

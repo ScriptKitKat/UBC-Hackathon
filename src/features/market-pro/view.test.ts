@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Candle, MarketEvent, MarketsResult, OrderBook, RecentTrade, SpotTicker } from "@/features/markets";
-import type { DeskSnapshot, PositionsView } from "@/shared";
+import type { DeskSnapshot } from "@/shared";
 import { proLiveSchema, proShellSchema } from "@/shared";
 import { createMarketPro } from "./view";
 import type { MarketProDesk, MarketProMarkets } from "./view";
@@ -102,13 +102,6 @@ const snapshot: DeskSnapshot = {
   ledger: { configured: false, missing: [] },
 };
 
-const positions: PositionsView = {
-  generatedAt: new Date(NOW).toISOString(),
-  researchSpend: { todayCents: 0, purchases: [] },
-  positions: [],
-  totals: { costCents: 0, pricedCostCents: 0, valueCents: 0, pnlCents: 0, pnlPercent: null, unpricedPositions: 0 },
-};
-
 function markets(): MarketProMarkets {
   return {
     getEvent: (ticker) => Promise.resolve(ticker === "SOL261231" ? ok(event) : { ok: false, error: { kind: "http", status: 404 } }),
@@ -122,12 +115,20 @@ function markets(): MarketProMarkets {
 function desk(): MarketProDesk {
   return {
     getSnapshot: () => Promise.resolve(snapshot),
-    getPositions: () => Promise.resolve(positions),
+    getOpenPositionsFor: () => Promise.resolve([]),
     matchedPostsFor: () => Promise.resolve([{ source: "x-feed", text: "Inflows picked up", author: "solanafloor", url: "https://x.com/s/1", why: "keyword", atMs: null }]),
   };
 }
 
 describe("createMarketPro", () => {
+  it("scopes both refreshes to the current contract's positions", async () => {
+    const getOpenPositionsFor = vi.fn<MarketProDesk["getOpenPositionsFor"]>().mockResolvedValue([]);
+    const pro = createMarketPro({ markets: markets(), nowMs: () => NOW, desk: { ...desk(), getOpenPositionsFor }, isWatched: () => Promise.resolve(false) });
+    await pro.shell(SYMBOL, "1D");
+    await pro.live(SYMBOL, "1D");
+    expect(getOpenPositionsFor.mock.calls).toEqual([[SYMBOL], [SYMBOL]]);
+  });
+
   it("builds a schema-valid shell with live stats, candles, a strike ladder, and a spot quote", async () => {
     const pro = createMarketPro({ markets: markets(), nowMs: () => NOW, desk: desk(), isWatched: () => Promise.resolve(true) });
     const result = await pro.shell(SYMBOL, "1D");
