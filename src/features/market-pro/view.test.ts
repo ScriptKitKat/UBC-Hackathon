@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Candle, MarketEvent, MarketsResult, OrderBook, RecentTrade, SpotTicker } from "@/features/markets";
 import type { DeskSnapshot, PositionsView } from "@/shared";
 import { proLiveSchema, proShellSchema } from "@/shared";
@@ -123,6 +123,7 @@ function desk(): MarketProDesk {
   return {
     getSnapshot: () => Promise.resolve(snapshot),
     getPositions: () => Promise.resolve(positions),
+    getPositionsForSymbol: () => Promise.resolve([]),
     matchedPostsFor: () => Promise.resolve([{ source: "x-feed", text: "Inflows picked up", author: "solanafloor", url: "https://x.com/s/1", why: "keyword", atMs: null }]),
   };
 }
@@ -161,6 +162,16 @@ describe("createMarketPro", () => {
     expect(live.flow?.sampleSize).toBe(2);
     expect(live.feed.some((item) => item.source === "X @solanafloor")).toBe(true);
     expect(live.feed.some((item) => item.event.includes("Bought YES $5"))).toBe(true);
+  });
+
+  it("reads only the selected contract's positions for live refreshes", async () => {
+    const proDesk = desk();
+    const getPositions = vi.spyOn(proDesk, "getPositions");
+    const getPositionsForSymbol = vi.spyOn(proDesk, "getPositionsForSymbol");
+    const pro = createMarketPro({ markets: markets(), nowMs: () => NOW, desk: proDesk, isWatched: () => Promise.resolve(false) });
+    await pro.live(SYMBOL, "1D");
+    expect(getPositions).not.toHaveBeenCalled();
+    expect(getPositionsForSymbol).toHaveBeenCalledExactlyOnceWith(SYMBOL);
   });
 
   it("adds cached X chatter to the event feed", async () => {
