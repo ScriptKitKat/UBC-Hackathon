@@ -5,6 +5,7 @@ import type {
   DecisionLogEntry,
   DeskSnapshot,
   PositionsView,
+  PositionView,
   ProBudget,
   ProChart,
   ProLive,
@@ -28,6 +29,7 @@ export type MarketProMarkets = Pick<GeminiMarketsClient, "getEvent" | "candles" 
 export interface MarketProDesk {
   readonly getSnapshot: () => Promise<DeskSnapshot>;
   readonly getPositions: () => Promise<PositionsView>;
+  readonly getPositionsForSymbol: (symbol: string) => Promise<readonly PositionView[]>;
   readonly matchedPostsFor: (symbol: string) => Promise<readonly ResearchPostContext[]>;
 }
 
@@ -235,7 +237,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
         markets.recentTrades(symbol, TRADE_LIMIT),
         markets.candles(symbol, INDICATOR_CANDLE),
         deps.desk.getSnapshot(),
-        deps.desk.getPositions(),
+        deps.desk.getPositionsForSymbol(symbol),
         deps.isWatched(symbol),
         deps.desk.matchedPostsFor(symbol),
       ]);
@@ -259,7 +261,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
           })],
           flow: flowFromTrades(trades),
           feed: [...buildFeed({ log, symbol, posts: [...matchedPosts, ...(deps.chatterFor?.(symbol) ?? [])], candles: hourlyValue, nowMs: now })],
-          position: positionFor(positions.positions, symbol),
+          position: positionFor(positions, symbol),
           budget: budgetFrom(snapshot, now),
           watched,
         },

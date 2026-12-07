@@ -773,6 +773,19 @@ describe("desk persistence, positions and research context", () => {
     expect((await desk.getPositions()).positions).toEqual([]);
   });
 
+  it("only looks up marks for the requested contract when scoping positions", async () => {
+    const markets = fakeMarkets();
+    const { desk } = await readyDesk({ markets });
+    await desk.proposeTrade(propose());
+    markets.getEvent.mockClear();
+
+    expect(await desk.getPositionsForSymbol(otherSymbol)).toEqual([]);
+    expect(markets.getEvent).not.toHaveBeenCalled();
+
+    expect(await desk.getPositionsForSymbol(symbol)).toMatchObject([{ symbol, currentCents: 60 }]);
+    expect(markets.getEvent).toHaveBeenCalledExactlyOnceWith("FED261211");
+  });
+
   it("serves the x post that matched a market as research context", async () => {
     const { desk } = setup();
     const post = { id: "ctx-1", text: news.text, author: "@Reuters", url: "https://x.com/Reuters/status/1" };
