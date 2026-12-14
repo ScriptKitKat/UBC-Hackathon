@@ -14,7 +14,7 @@ import { parseInstrumentSymbol } from "@/features/markets";
 import type { Candle, CandleTimeframe, ContractLimits, GeminiMarketsClient, MarketContract, MarketEvent } from "@/features/markets";
 import { allowAll, matchNews } from "@/features/matcher";
 import type { MatchCandidate, MatchResult, NewsItem } from "@/features/matcher";
-import { aggregatePositions, buildPortfolio, fillsFromJournal, markFromContract, parsePortfolioRange, summarizeResearchSpend, todaysResearchSpendCents } from "@/features/positions";
+import { aggregatePositions, buildPortfolio, fillsFromJournal, markFromContract, parsePortfolioRange, portfolioCandleSymbols, portfolioMarketSymbols, summarizeResearchSpend, todaysResearchSpendCents } from "@/features/positions";
 import type { MarketMark, PortfolioMarket } from "@/features/positions";
 import { instrumentSymbol, tweetTimeMs, usdCents } from "@/shared";
 import type { FeedSettings } from "./config";
@@ -992,10 +992,13 @@ export function createDesk(deps: DeskDeps): Desk {
 
     async getPortfolio(range) {
       const selected = parsePortfolioRange(range);
+      const nowMs = now().getTime();
       const entries = journal.entries();
-      const symbols = [...new Set(entries.map((entry) => entry.symbol))];
-      const [portfolioMarkets, candles] = await Promise.all([loadPortfolioMarkets(symbols), loadCandles(symbols)]);
-      const historySeries = new Map(symbols.map((symbol) => [symbol, history.series(symbol)]));
+      const marketSymbols = portfolioMarketSymbols(entries, selected, nowMs);
+      const portfolioMarkets = await loadPortfolioMarkets(marketSymbols);
+      const candleSymbols = portfolioCandleSymbols(entries, portfolioMarkets, selected, nowMs);
+      const candles = await loadCandles(candleSymbols);
+      const historySeries = new Map(marketSymbols.map((symbol) => [symbol, history.series(symbol)]));
       return buildPortfolio({
         entries,
         markets: portfolioMarkets,
@@ -1003,7 +1006,7 @@ export function createDesk(deps: DeskDeps): Desk {
         candles,
         dailyCapCents: policy.dailyCap,
         range: selected,
-        nowMs: now().getTime(),
+        nowMs,
       });
     },
 

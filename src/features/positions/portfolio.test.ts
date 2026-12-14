@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { portfolioViewSchema } from "@/shared";
 import type { SpendEntry } from "@/features/journal";
-import { activityCsv, buildPortfolio, formatPolicyDayLabel, formatPolicyReset, MIN_CALIBRATION_BETS, policyDayUtc, rangeWindow } from "./portfolio";
+import { activityCsv, buildPortfolio, formatPolicyDayLabel, formatPolicyReset, MIN_CALIBRATION_BETS, policyDayUtc, portfolioCandleSymbols, portfolioMarketSymbols, rangeWindow } from "./portfolio";
 import type { PortfolioInputs, PortfolioMarket } from "./portfolio";
 
 const NOW = Date.parse("2026-11-19T21:00:00.000Z");
@@ -299,5 +299,69 @@ describe("activityCsv", () => {
     expect(csv).toContain("\"tk,1\"");
     expect(csv).toContain("sig-q1");
     expect(csv).toContain("cluster=devnet");
+  });
+});
+
+describe("portfolioMarketSymbols and portfolioCandleSymbols", () => {
+  it("skips unsettled entries and out-of-range briefs for market lookups", () => {
+    const entries = [
+      entry({ operationId: "trade-old", kind: "trade", symbol: SOL, notionalCents: 200, reservedAt: "2026-09-01T12:00:00.000Z" }),
+      entry({ operationId: "brief-in", kind: "research", symbol: FED, notionalCents: 5, reservedAt: "2026-11-18T12:00:00.000Z" }),
+      entry({ operationId: "brief-out", kind: "research", symbol: BTC, notionalCents: 5, reservedAt: "2026-09-01T12:00:00.000Z" }),
+      entry({ operationId: "failed", kind: "trade", status: "failed", symbol: "GEMI-FAIL-X", notionalCents: 100, reservedAt: "2026-11-19T12:00:00.000Z" }),
+    ];
+    expect(portfolioMarketSymbols(entries, "30d", NOW)).toEqual([SOL, FED]);
+    expect(portfolioMarketSymbols(entries, "all", NOW)).toEqual([SOL, FED, BTC]);
+  });
+
+  it("skips candles for same-day live-marked positions, briefs, and same-day settled positions, while keeping multi-day and unpriced positions", () => {
+    const sameDayOpen = entry({ operationId: "today", kind: "trade", symbol: FED, notionalCents: 100, reservedAt: "2026-11-19T12:00:00.000Z" });
+    const sameDayUnpriced = entry({ operationId: "unpriced", kind: "trade", symbol: "GEMI-NOPRICE-YES", notionalCents: 100, reservedAt: "2026-11-19T12:00:00.000Z" });
+    const multiDayOpen = entry({ operationId: "multi", kind: "trade", symbol: SOL, notionalCents: 200, reservedAt: "2026-11-15T12:00:00.000Z" });
+    const sameDaySettled = entry({ operationId: "settled-same", kind: "trade", symbol: BTC, notionalCents: 100, reservedAt: "2026-11-16T10:00:00.000Z" });
+    const multiDaySettled = entry({ operationId: "settled-multi", kind: "trade", symbol: "GEMI-MULTI-YES", notionalCents: 100, reservedAt: "2026-11-14T10:00:00.000Z" });
+    const briefOnly = entry({ operationId: "brief", kind: "research", symbol: "GEMI-BRIEF-YES", notionalCents: 5, reservedAt: "2026-11-15T10:00:00.000Z" });
+    const markets = new Map<string, PortfolioMarket>([
+      [FED, market({ yesCents: 60 })],
+      ["GEMI-NOPRICE-YES", { ...market(), yesCents: null }],
+      [SOL, market({ yesCents: 55 })],
+      [BTC, market({ status: "settled", yesCents: 100, noCents: 0, expiryDate: "2026-11-16T22:00:00.000Z" })],
+      ["GEMI-MULTI-YES", market({ status: "settled", yesCents: 100, noCents: 0, expiryDate: "2026-11-17T22:00:00.000Z" })],
+      ["GEMI-BRIEF-YES", market({ yesCents: 50 })],
+    ]);
+    const entries = [sameDayOpen, sameDayUnpriced, multiDayOpen, sameDaySettled, multiDaySettled, briefOnly];
+    expect(portfolioCandleSymbols(entries, markets, "30d", NOW)).toEqual([
+      "GEMI-NOPRICE-YES",
+      SOL,
+      "GEMI-MULTI-YES",
+    ]);
+  });
+
+  it("produces an identical PortfolioView when fed only the scoped markets and candles", () => {
+    const entries = [
+      entry({ operationId: "today", kind: "trade", symbol: FED, notionalCents: 100, reservedAt: "2026-11-19T12:00:00.000Z" }),
+      entry({ operationId: "multi", kind: "trade", symbol: SOL, notionalCents: 200, reservedAt: "2026-11-16T12:00:00.000Z" }),
+      entry({ operationId: "brief-in", kind: "research", symbol: BTC, notionalCents: 5, reservedAt: "2026-11-18T12:00:00.000Z" }),
+      entry({ operationId: "brief-out", kind: "research", symbol: "GEMI-OLD-YES", notionalCents: 5, reservedAt: "2026-09-01T12:00:00.000Z" }),
+      entry({ operationId: "failed", kind: "trade", status: "failed", symbol: "GEMI-FAIL-YES", notionalCents: 100, reservedAt: "2026-11-19T12:00:00.000Z" }),
+    ];
+    const allMarkets = new Map<string, PortfolioMarket>([
+      [FED, market({ yesCents: 60 })],
+      [SOL, market({ eventTitle: "SOL", category: "Crypto", yesCents: 70 })],
+      [BTC, market({ eventTitle: "BTC", category: "Crypto", yesCents: 50 })],
+      ["GEMI-OLD-YES", market({ eventTitle: "Old" })],
+      ["GEMI-FAIL-YES", market({ eventTitle: "Fail" })],
+    ]);
+    const allCandles = new Map([
+      [FED, [{ timeMs: Date.parse("2026-11-18T00:00:00.000Z"), openCents: 50, highCents: 55, lowCents: 45, closeCents: 52, volume: 10 }]],
+      [SOL, [{ timeMs: Date.parse("2026-11-17T00:00:00.000Z"), openCents: 50, highCents: 65, lowCents: 50, closeCents: 64, volume: 10 }]],
+      [BTC, [{ timeMs: Date.parse("2026-11-18T00:00:00.000Z"), openCents: 50, highCents: 55, lowCents: 45, closeCents: 52, volume: 10 }]],
+    ]);
+    const marketSet = new Set(portfolioMarketSymbols(entries, "30d", NOW));
+    const scopedMarkets = new Map([...allMarkets].filter(([key]) => marketSet.has(key)));
+    const candleSet = new Set(portfolioCandleSymbols(entries, scopedMarkets, "30d", NOW));
+    const scopedCandles = new Map([...allCandles].filter(([key]) => candleSet.has(key)));
+    expect(buildPortfolio(inputs({ entries, markets: scopedMarkets, candles: scopedCandles, range: "30d" })))
+      .toEqual(buildPortfolio(inputs({ entries, markets: allMarkets, candles: allCandles, range: "30d" })));
   });
 });
