@@ -995,3 +995,26 @@ describe("periodic payment reconciliation", () => {
     }
   });
 });
+
+describe("desk.getPortfolio", () => {
+  it("skips candle reads for same-day live positions and fetches them for earlier-day positions", async () => {
+    const fs = createMemoryFileSystem();
+    let currentTime = "2026-11-17T12:00:00.000Z";
+    const journal = await openSpendJournal({ fs, path: "journal.json", nowIso: () => currentTime });
+    await journal.begin({ operationId: "old-trade", kind: "trade", notionalCents: 100, symbol, outcome: "yes", senderId: "priscilla", source: "desk", ticket: { ticketId: "t-old", symbol, outcome: "yes", quantity: "2", price: "0.50", mode: "paper" } });
+    await journal.settle("old-trade");
+    currentTime = "2026-11-19T12:00:00.000Z";
+    await journal.begin({ operationId: "today-trade", kind: "trade", notionalCents: 100, symbol: otherSymbol, outcome: "yes", senderId: "priscilla", source: "desk", ticket: { ticketId: "t-today", symbol: otherSymbol, outcome: "yes", quantity: "2", price: "0.50", mode: "paper" } });
+    await journal.settle("today-trade");
+    await journal.begin({ operationId: "failed-trade", kind: "trade", notionalCents: 100, symbol: "GEMI-SKIP-YES", outcome: "yes", senderId: "priscilla", source: "desk" });
+    await journal.fail("failed-trade");
+
+    const candles = vi.fn<GeminiMarketsClient["candles"]>(() => Promise.resolve(ok([])));
+    const markets = { ...fakeMarkets(), candles };
+    const { desk } = setup({ markets, extra: { journal, now: () => new Date(currentTime) } });
+
+    await desk.getPortfolio("30d");
+    expect(markets.getEvent).toHaveBeenCalledExactlyOnceWith("FED261211");
+    expect(candles).toHaveBeenCalledExactlyOnceWith(symbol, "1day");
+  });
+});

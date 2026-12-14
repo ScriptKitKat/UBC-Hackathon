@@ -212,6 +212,61 @@ function csvCell(value: string): string {
   return value;
 }
 
+export function portfolioMarketSymbols(
+  entries: readonly SpendEntry[],
+  range: PortfolioRange,
+  nowMs: number,
+): readonly string[] {
+  const settled = entries.filter(isSettled);
+  const times = settled.map(entryTimeMs).filter((ms) => Number.isFinite(ms));
+  const earliest = times.length === 0 ? null : Math.min(...times);
+  const window = rangeWindow(range, nowMs, earliest);
+  const symbols = new Set<string>();
+  for (const fill of fillsFromJournal(settled)) symbols.add(fill.symbol);
+  for (const entry of settled) {
+    if (entry.kind !== "research" && entry.ticket === undefined) continue;
+    const ms = entryTimeMs(entry);
+    if (ms >= window.startMs && ms <= window.endMs) symbols.add(entry.symbol);
+  }
+  return [...symbols];
+}
+
+export function portfolioCandleSymbols(
+  entries: readonly SpendEntry[],
+  markets: ReadonlyMap<string, PortfolioMarket>,
+  range: PortfolioRange,
+  nowMs: number,
+): readonly string[] {
+  const settled = entries.filter(isSettled);
+  const times = settled.map(entryTimeMs).filter((ms) => Number.isFinite(ms));
+  const earliest = times.length === 0 ? null : Math.min(...times);
+  const window = rangeWindow(range, nowMs, earliest);
+  const fills = fillsFromJournal(settled);
+  const generatedAt = new Date(nowMs).toISOString();
+  const allPositions = aggregatePositions(fills, markets, generatedAt).positions;
+  const policyDays = eachPolicyDay(window.startMs, window.endMs);
+  const today = policyDayUtc(nowMs);
+  const needed = new Set<string>();
+  for (const position of allPositions) {
+    if (needed.has(position.symbol)) continue;
+    const first = Date.parse(position.fills[0]?.at ?? "");
+    if (!Number.isFinite(first)) continue;
+    const market = markets.get(position.symbol);
+    const expiryMs = market?.expiryDate ? Date.parse(market.expiryDate) : NaN;
+    const settledAt = position.status === "settled" ? (Number.isFinite(expiryMs) ? expiryMs : first) : null;
+    const liveCents = market === undefined ? null : (position.outcome === "yes" ? market.yesCents : market.noCents);
+    for (const day of policyDays) {
+      const dayEnd = Math.min(policyDayStartMs(day) + DAY_MS - 1, nowMs);
+      if (first > dayEnd) continue;
+      if (settledAt !== null && settledAt <= dayEnd) continue;
+      if (policyDayUtc(dayEnd) === today && liveCents !== null) continue;
+      needed.add(position.symbol);
+      break;
+    }
+  }
+  return [...needed];
+}
+
 export function buildPortfolio(input: PortfolioInputs): PortfolioView {
   const { entries, markets, history, candles, dailyCapCents, range, nowMs } = input;
   const settled = entries.filter(isSettled);
