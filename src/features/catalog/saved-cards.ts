@@ -112,12 +112,19 @@ async function mapPool<T, R>(items: readonly T[], concurrency: number, worker: (
 }
 
 async function fillSparklines(deps: CatalogDeps, cards: readonly WatchlistCard[]): Promise<WatchlistCard[]> {
+  const attempted = new Set<string>();
   let current = [...cards];
   for (let pass = 0; pass < 4; pass += 1) {
     if (current.every((card) => card.sparkline.length >= 2 || card.status !== "live")) break;
-    const enriched = await enrichSparklines(deps, current, CANDLE_BATCH);
-    const next = current.map((card, index) => {
-      const update = enriched[index];
+    const pending = current
+      .filter((card) => card.sparkline.length < 2 && !attempted.has(card.instrumentSymbol))
+      .slice(0, CANDLE_BATCH);
+    if (pending.length === 0) break;
+    for (const card of pending) attempted.add(card.instrumentSymbol);
+    const enriched = await enrichSparklines(deps, pending, CANDLE_BATCH);
+    const updates = new Map(enriched.map((card) => [card.instrumentSymbol, card]));
+    const next = current.map((card) => {
+      const update = updates.get(card.instrumentSymbol);
       if (update === undefined) return card;
       const sparkline = update.sparkline;
       return { ...card, sparkline, changePercent: update.changePercent, todayPoints: sparklinePointDelta(sparkline) };

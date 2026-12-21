@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "@/features/history";
 import { instrumentSymbol } from "@/shared";
-import type { MarketEvent } from "@/features/markets";
+import type { Candle, GeminiMarketsClient, MarketEvent } from "@/features/markets";
 import { cardsForSaved, marketLifecycle, researchHref } from "./saved-cards";
 
 function contract(label: string, symbol: string, yes: number, expiry: string, state = "open", status = "active") {
@@ -111,6 +111,45 @@ describe("saved market cards", () => {
     expect(cards.map((card) => card.status)).toEqual(["settled", "ended", "ended"]);
     expect(cards[2]?.eventTicker).toBe("GONE");
     expect(cards[2]?.yesCents).toBe(33);
+  });
+
+  it("attempts each incomplete sparkline once per fill while reaching later batches", async () => {
+    const now = new Date("2026-11-19T18:00:00.000Z");
+    const events = Array.from({ length: 13 }, (_, index) => event({ ticker: `TEST${String(index)}`, title: `Market ${String(index)}` }));
+    const items = events.map(({ ticker }) => ({
+      eventTicker: ticker, instrumentSymbol: `GEMI-${ticker}-YES`, savedAt: null, savedYesCents: null,
+    }));
+    const first: Candle = { timeMs: now.getTime() - 900_000, openCents: 58, highCents: 58, lowCents: 58, closeCents: 58, volume: 1 };
+    const second: Candle = { timeMs: now.getTime(), openCents: 62, highCents: 62, lowCents: 62, closeCents: 62, volume: 1 };
+    const candles = vi.fn<GeminiMarketsClient["candles"]>((symbol) => {
+      if (symbol === items[0]?.instrumentSymbol) return Promise.resolve({ ok: false, error: { kind: "http", status: 400 } });
+      return Promise.resolve({ ok: true, value: symbol === items[1]?.instrumentSymbol ? [first] : [first, second] });
+    });
+    const deps = {
+      markets: {
+        searchEvents: () => Promise.resolve({ ok: true as const, value: { events, total: events.length } }),
+        getEvent: vi.fn<GeminiMarketsClient["getEvent"]>((ticker) => {
+          const value = events.find((listed) => listed.ticker === ticker);
+          return value === undefined
+            ? Promise.resolve({ ok: false, error: { kind: "http", status: 404 } })
+            : Promise.resolve({ ok: true, value });
+        }),
+        candles,
+      },
+      history: createMemoryHistory(),
+      now: () => now,
+    };
+
+    expect(await cardsForSaved(deps, [])).toEqual([]);
+    expect(candles).not.toHaveBeenCalled();
+
+    const cards = await cardsForSaved(deps, items);
+    expect(candles.mock.calls).toEqual(items.map(({ instrumentSymbol }) => [instrumentSymbol, "15m"]));
+    expect(cards.map(({ sparkline }) => sparkline)).toEqual([[], [58], ...items.slice(2).map(() => [58, 62])]);
+
+    candles.mockClear();
+    await cardsForSaved(deps, items);
+    expect(candles.mock.calls).toEqual(items.slice(0, 2).map(({ instrumentSymbol }) => [instrumentSymbol, "15m"]));
   });
 
   it("labels settled vs ended from market state and expiry", () => {
