@@ -19,7 +19,7 @@ import { flowFromTrades } from "./flow";
 import { chartBands, indicatorRows } from "./indicators";
 import { strikeLadder } from "./ladder";
 import { positionFor } from "./position";
-import { buildSpot, spotPair, tickerAsset } from "./spot";
+import { buildSpot, isCryptoEvent, spotPair, tickerAsset } from "./spot";
 import { buildStats } from "./stats";
 import { INDICATOR_CANDLE, MIN_TRADED_CANDLES, STATS_CANDLE, TIMEFRAME_PLANS, defaultProTimeframe, pickReadableTimeframe, planChartCandles, tradedCount } from "./timeframes";
 
@@ -143,6 +143,7 @@ function toChart(candles: readonly Candle[], timeframe: ProTimeframe, nowMs: num
 
 export function createMarketPro(deps: MarketProDeps): MarketPro {
   const { markets, nowMs } = deps;
+  const nonCryptoEvents = new Set<string>();
 
   async function loadEvent(symbol: string): Promise<
     | { readonly kind: "ok"; readonly event: MarketEvent; readonly contract: MarketContract }
@@ -176,7 +177,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
     async shell(symbol, timeframe) {
       const parsed = parseInstrumentSymbol(symbol);
       if (!parsed) return { kind: "unknown-symbol" };
-      const guessedAsset = tickerAsset(parsed.eventTicker);
+      const guessedAsset = nonCryptoEvents.has(parsed.eventTicker) ? undefined : tickerAsset(parsed.eventTicker);
       const wantFiveMinute = timeframe === undefined || timeframe === "5m";
       const [loaded, hourly, fiveMinute, ticker, snapshot, positions, watched] = await Promise.all([
         loadEvent(symbol),
@@ -188,6 +189,7 @@ export function createMarketPro(deps: MarketProDeps): MarketPro {
         deps.isWatched(symbol),
       ]);
       if (loaded.kind !== "ok") return loaded;
+      if (!isCryptoEvent(loaded.event)) nonCryptoEvents.add(loaded.event.ticker);
       const now = nowMs();
       const { event, contract } = loaded;
       const hourlyValue = valueOr(hourly, []);

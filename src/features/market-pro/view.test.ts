@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Candle, MarketEvent, MarketsResult, OrderBook, RecentTrade, SpotTicker } from "@/features/markets";
 import type { DeskSnapshot, PositionsView } from "@/shared";
 import { proLiveSchema, proShellSchema } from "@/shared";
@@ -146,6 +146,27 @@ describe("createMarketPro", () => {
     expect(shell.chart.candles.length).toBeGreaterThan(0);
     expect(shell.budget.senderId).toBe("priscilla");
     expect(shell.budget.remainingCents).toBe(1700);
+  });
+
+  it.each([
+    { category: "Business", repeatSpotCalls: [] },
+    { category: "Crypto", repeatSpotCalls: [["solusd"]] },
+  ])("requests spot quotes on repeat polls only for crypto events ($category)", async ({ category, repeatSpotCalls }) => {
+    const base = markets();
+    const pubticker = vi.fn(base.pubticker);
+    const pro = createMarketPro({
+      markets: { ...base, getEvent: () => Promise.resolve(ok({ ...event, category })), pubticker },
+      nowMs: () => NOW,
+      desk: desk(),
+      isWatched: () => Promise.resolve(false),
+    });
+
+    expect((await pro.shell(SYMBOL, "1D")).kind).toBe("ok");
+    expect(pubticker).toHaveBeenCalledExactlyOnceWith("solusd");
+    pubticker.mockClear();
+
+    expect((await pro.shell(SYMBOL, "1D")).kind).toBe("ok");
+    expect(pubticker.mock.calls).toEqual(repeatSpotCalls);
   });
 
   it("builds a schema-valid live payload with the book, tape, indicators, flow, and feed", async () => {
